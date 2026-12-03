@@ -1,0 +1,44 @@
+# ───────── Secrets and real configuration (NEVER commit) ─────────
+.env
+.env.*
+!.env.example
+tenants.json
+tenants.*.json
+!tenants.example.json
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials*.json
+
+# ───────── Runtime data ─────────
+# Audit log (contains lead data) and development keys
+data/
+*.log
+logs/
+
+# Client n8n flows (they contain tokens and real data)
+workflows/
+
+# Temporary test scripts
+scripts/_*.ts
+
+# ───────── Dependencies and build ─────────
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vitest/
+
+# ───────── Editor / OS ─────────
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ───────── Local AI tools ─────────
+.claude/settings.local.json

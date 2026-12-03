@@ -1,0 +1,64 @@
+{
+  "tenants": [
+    {
+      "id": "demo_client",
+      "name": "Demo Client Inc.",
+      "subdomain": "democlient",
+      "token": "${KOMMO_TOKEN_DEMO_CLIENT}",
+      "timezone": "America/Mexico_City",
+      "rps": 5,
+      "salesbotApi": "v4",
+      "apiKeys": [
+        {
+          "label": "n8n-agent",
+          "sha256": "REPLACE_WITH_npm_run_keygen_00000000000000000000000000000000000",
+          "toolsets": ["read", "write", "messaging", "bots"]
+        },
+        {
+          "label": "dashboard-read-only",
+          "sha256": "REPLACE_WITH_npm_run_keygen_11111111111111111111111111111111111",
+          "toolsets": ["read"]
+        }
+      ],
+      "messaging": {
+        "slots": [
+          { "templateId": 11111, "botId": 22222, "kind": "any" }
+        ],
+        "maxLength": 4096,
+        "maxButtons": 3,
+        "maxButtonTextLength": 20,
+        "verifyTemplate": true,
+        "maxAttachmentMB": 100,
+        "allowAttachmentUrls": true,
+        "webPageUrls": "link",
+        "oversizeMedia": "link",
+        "confirm": { "mode": "auto", "minHoldMs": 2500, "timeoutMs": 30000, "pollIntervalMs": 2500 }
+      },
+      "policy": {
+        "writableLeadFields": ["Interest", "Budget", "Booking date", "AI summary"],
+        "writableContactFields": ["PHONE", "EMAIL", "City"],
+        "writableLeadProps": ["price"],
+        "allowedPipelines": ["Sales"],
+        "allowCloseLeads": false,
+        "allowCreateTags": false,
+        "allowClearFields": false,
+        "allowedBots": ["Welcome bot", "Hand over to a human"],
+        "assignableUsers": ["Ana", "Luis", "marta@democlient.com"]
+      }
+    }
+  ],
+  "partners": [
+    {
+      "label": "partner-claude-code",
+      "sha256": "REPLACE_WITH_npm_run_keygen_22222222222222222222222222222222222",
+      "toolsets": ["read"],
+      "tenants": ["*"]
+    },
+    {
+      "label": "partner-n8n-central",
+      "sha256": "REPLACE_WITH_npm_run_keygen_33333333333333333333333333333333333",
+      "toolsets": ["read", "write", "messaging", "bots"],
+      "tenants": ["*"]
+    }
+  ]
+}

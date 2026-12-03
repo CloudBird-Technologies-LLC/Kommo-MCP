@@ -1,0 +1,39 @@
+# Docker Compose for Coolify, Dokploy, Easypanel (Compose service) or a plain server.
+# No variable is required: agents send their Kommo subdomain and token with each request.
+# Optional settings go in the panel's environment editor or a .env file next to this one (see .env.example).
+# Panels route a domain to port 3000 themselves; for plain Docker, uncomment "ports".
+services:
+  kommo-mcp:
+    build: .
+    image: kommo-mcp:latest
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      # Kommo credentials come with each request from your agents: nothing to configure here.
+      # Recommended: password of the admin page (/admin), where you create the access keys for your agents.
+      # Keys can also be created from the container console: node dist/cli.js keys create <label>
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      # Optional: OAuth for claude.ai / Claude Desktop (public HTTPS URL + a stable 32+ char secret)
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      OAUTH_SECRET: ${OAUTH_SECRET:-}
+      # Optional: "off" = write nothing to disk (no audit log)
+      AUDIT_LOG_FILE: ${AUDIT_LOG_FILE:-/app/data/audit.log}
+      # Optional, stored accounts instead of per-request credentials: TENANTS_JSON (npm run tenants:env) or a mounted file
+      TENANTS_JSON: ${TENANTS_JSON:-}
+      TENANTS_FILE: /app/tenants.json
+    volumes:
+      # Keeps the access keys (hashes only) and the audit log across redeploys
+      - kommo-mcp-data:/app/data
+      # - ./tenants.json:/app/tenants.json:ro
+    expose:
+      - "3000"
+    # ports:
+    #   - "3000:3000"
+
+volumes:
+  kommo-mcp-data:
