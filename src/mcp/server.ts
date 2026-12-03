@@ -5,6 +5,7 @@ import { ToolError, toToolError } from "../errors.js";
 import { log } from "../logger.js";
 import type { RequestContext, RuntimeRegistry } from "../services/runtime.js";
 import type { TenantConfig, Toolset } from "../tenants/schema.js";
+import { dropEmptyArgs } from "./args.js";
 import { type AnyTool, toolsFor } from "./tools.js";
 
 export const SERVER_NAME = "kommo-mcp";
@@ -67,7 +68,7 @@ function fail(code: string, message: string): CallToolResult {
 export async function runTool(tool: AnyTool, ctx: RequestContext, rawArgs: unknown): Promise<CallToolResult> {
   const started = Date.now();
   try {
-    let args = (rawArgs ?? {}) as Record<string, unknown>;
+    let args = dropEmptyArgs(rawArgs).args;
     if (ctx.boundLeadId !== undefined) {
       if (tool.scope === "account") {
         throw new ToolError("POLICY", `"${tool.name}" is not available in a session bound to a lead.`);

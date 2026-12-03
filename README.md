@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Kommo-API%20v4-6d28d9?style=flat-square" alt="Kommo API v4">
   <img src="https://img.shields.io/badge/node-%3E%3D20.12-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="node >=20.12">
   <img src="https://img.shields.io/badge/TypeScript-5.9-3178c6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9">
-  <img src="https://img.shields.io/badge/tests-128%20passing-2ea44f?style=flat-square&logo=vitest&logoColor=white" alt="tests 128 passing">
+  <img src="https://img.shields.io/badge/tests-130%20passing-2ea44f?style=flat-square&logo=vitest&logoColor=white" alt="tests 130 passing">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-a78bfa?style=flat-square" alt="license MIT"></a>
 </p>
 

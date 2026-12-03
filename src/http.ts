@@ -6,6 +6,7 @@ import { mountAdmin, sameHostOrigin } from "./admin.js";
 import { ACCESS_PREFIX, type KommoOAuthProvider, sendConsentPage } from "./auth/oauth.js";
 import { toToolError } from "./errors.js";
 import { log } from "./logger.js";
+import { cleanToolCallBody } from "./mcp/args.js";
 import { createMcpServer, resolveAccount, runTool, SERVER_NAME, SERVER_VERSION, type Session, toolsForSession } from "./mcp/server.js";
 import { parseIncomingWebhook } from "./services/incoming.js";
 import type { RequestContext, RuntimeRegistry } from "./services/runtime.js";
@@ -342,6 +343,7 @@ export function createApp(store: TenantStore, registry: RuntimeRegistry, securit
     });
     try {
       await server.connect(transport);
+      cleanToolCallBody(req.body);
       await transport.handleRequest(req, res, req.body);
     } catch (e) {
       log.error("error in /mcp", { error: String(e) });

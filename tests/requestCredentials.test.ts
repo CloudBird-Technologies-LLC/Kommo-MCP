@@ -148,3 +148,29 @@ describe("connection settings", () => {
     expect(order).toEqual(["a-start", "a-end", "b"]);
   });
 });
+
+describe("tolerant tool arguments (AI clients that send {} / null / \"\" for unused options)", () => {
+  const srv = server(new RequestCredentialsAccess(true));
+  let base = "";
+  beforeAll(async () => {
+    await new Promise((r) => (srv.s.listening ? r(undefined) : srv.s.once("listening", r)));
+    base = srv.base();
+  });
+  afterAll(() => srv.s.close());
+
+  it("MCP: empty values are treated as not given", async () => {
+    const r = await rpc(base, { "x-kommo-token": KOMMO_TOKEN }, "tools/call", { name: "search_leads", arguments: { query: {}, pipeline: null, stage: "" } }, "?subdomain=demo");
+    expect(r.status).toBe(200);
+    expect(r.body.result.isError).toBeFalsy();
+  });
+
+  it("REST: the same", async () => {
+    const res = await fetch(`${base}/api/v1/tools/search_leads?subdomain=demo`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-kommo-token": KOMMO_TOKEN },
+      body: JSON.stringify({ query: {}, limit: 5 }),
+    });
+    const body = (await res.json()) as any;
+    expect(body.ok).toBe(true);
+  });
+});
