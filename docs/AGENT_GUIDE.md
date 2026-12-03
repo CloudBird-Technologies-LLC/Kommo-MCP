@@ -1,5 +1,7 @@
 # Guide: AI agents with the Kommo MCP
 
+> To set up the server, the access key, the Kommo token and messaging first, see the [step-by-step guide](USAGE.md).
+
 ## The idea
 
 Before, every automation (n8n, Make…) had 5-10 sub-workflows (Move Lead, Assign Tag, Update Field…). Each one had its own description, and the agent prompt also explained how to use every tool.

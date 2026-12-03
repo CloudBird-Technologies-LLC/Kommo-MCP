@@ -27,6 +27,8 @@ It is built for **Kommo partners and agencies** who run AI agents for many clien
 
 > **The server runs no AI.** The AI is the client: it reads your business rules and decides which tool to call. The server checks every request against the real Kommo account, protects it, and executes it.
 
+> **New here?** Follow the [step-by-step guide](docs/USAGE.md): deployment, admin token, access keys, Kommo token, messaging setup, n8n and your first message.
+
 ---
 
 ## Contents
@@ -175,6 +177,8 @@ $env:KOMMO_SUBDOMAIN = "yourcompany"; $env:KOMMO_TOKEN = "YOUR_KOMMO_TOKEN"; nod
 
 ## Usage
 
+A complete walkthrough with every command and check is in **[docs/USAGE.md](docs/USAGE.md)**. In short:
+
 ### 1. Create an access key (who may use your server)
 
 Until the first access key exists, **any valid Kommo token** can use your server (the logs warn about it). Create one key per agent or workflow:
@@ -229,7 +233,7 @@ To let the agent send messages with emojis, buttons and files:
 2. In Kommo, create a salesbot whose only step is *Send message → that template*. Note its ID (`data-id` in the bot list).
 3. Add `&template_id=…&bot_id=…` to the agent's URL (or the `X-Kommo-Template-Id` / `X-Kommo-Bot-Id` headers). The `send_message` tool appears only when they are set.
 
-Details in [Sending messages](#sending-messages-template--salesbot).
+Details in [Sending messages](#sending-messages-template--salesbot). A step-by-step version (with the API call that creates the template, how to find the salesbot ID and how to send from n8n or REST) is in [docs/USAGE.md](docs/USAGE.md#6-enable-messaging-template--salesbot).
 
 ### 6. (Optional) Adjust what the agent may do
 

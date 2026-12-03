@@ -4,6 +4,8 @@ The repository ships a production `Dockerfile` and a `docker-compose.yml`. Any p
 
 **No account is configured on the server.** Agents send their Kommo subdomain and token with each request, so a fresh deployment already serves any Kommo account. The server only decides *who* may use it, with **access keys created on the server itself** (admin page or container console).
 
+After deploying, continue with the [step-by-step guide](USAGE.md): access keys, Kommo token, messaging and n8n.
+
 ## What the container needs
 
 | Item | Value |
