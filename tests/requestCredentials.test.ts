@@ -38,7 +38,8 @@ describe("per-request Kommo credentials (open server)", () => {
     const r = await rpc(base, { authorization: `Bearer ${KOMMO_TOKEN}` }, "tools/list", {}, "?subdomain=demo");
     expect(r.status).toBe(200);
     expect(names(r)).toContain("update_lead");
-    expect(names(r)).not.toContain("send_message"); // no template configured → no messaging tool
+    // No template configured: the messaging tools stay so the agent can set the template + salesbot up from chat
+    expect(names(r)).toEqual(expect.arrayContaining(["send_message", "create_message_template", "link_message_bot", "list_message_templates"]));
   });
 
   it("headers only (X-Kommo-Subdomain + X-Kommo-Token), messaging from template_id/bot_id", async () => {

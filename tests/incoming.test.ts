@@ -154,12 +154,12 @@ describe("send_message: confirmation by reading the conversation", () => {
     const { ctx, fake } = setup({ messaging: auto });
     fake.talks.delete(7001);
     await expect(ctx.runtime.messaging!.send(100, [{ text: "Hola" }], { actor: "t" })).rejects.toMatchObject({ code: "VALIDATION" });
-    expect(fake.calls.some((c) => c.path.includes("templates") || c.path.includes("/run"))).toBe(false);
+    expect(fake.calls.some((c) => (c.path.includes("templates") && c.method !== "GET") || c.path.includes("/run"))).toBe(false);
   });
 
   it("template created by another integration: clear error with the fix", async () => {
     const { ctx } = setup({ messaging: { ...auto, slots: [{ templateId: 777, botId: 902, kind: "any" }] } });
-    await expect(ctx.runtime.messaging!.send(100, [{ text: "Hola" }], { actor: "t" })).rejects.toThrow(/setup:templates/);
+    await expect(ctx.runtime.messaging!.send(100, [{ text: "Hola" }], { actor: "t" })).rejects.toThrow(/create_message_template/);
   });
 });
 

@@ -2,7 +2,7 @@ import type { AppConfig } from "../config.js";
 import { KommoClient } from "../kommo/client.js";
 import { RateLimiter } from "../kommo/rateLimiter.js";
 import { SchemaCache } from "../kommo/schemaCache.js";
-import type { ApiKeyConfig, TenantConfig, Toolset } from "../tenants/schema.js";
+import { type ApiKeyConfig, MessagingSchema, type TenantConfig, type Toolset } from "../tenants/schema.js";
 import { KeyedMutex } from "../util/keyedMutex.js";
 import { sha256 } from "../tenants/store.js";
 import { isValidTimeZone } from "../validation/dates.js";
@@ -73,8 +73,8 @@ export class TenantRuntime {
   readonly leads: LeadService;
   readonly reports: ReportService;
   readonly incoming: IncomingService;
-  readonly messaging?: MessagingService;
-  readonly attachments?: AttachmentService;
+  readonly messaging: MessagingService;
+  readonly attachments: AttachmentService;
 
   constructor(
     readonly tenant: TenantConfig,
@@ -101,14 +101,14 @@ export class TenantRuntime {
     this.leads = new LeadService(this);
     this.reports = new ReportService(this);
     this.incoming = new IncomingService(this);
-    if (tenant.messaging) {
-      this.attachments = new AttachmentService(this, {
-        maxBytes: tenant.messaging.maxAttachmentMB * 1048576,
-        allowUrls: tenant.messaging.allowAttachmentUrls,
-        fetchImpl,
-      });
-      this.messaging = new MessagingService(this, tenant.messaging);
-    }
+    // Always present: without configured slots, the template + salesbot pairs linked from chat are read from Kommo.
+    const messaging = tenant.messaging ?? MessagingSchema.parse({});
+    this.attachments = new AttachmentService(this, {
+      maxBytes: messaging.maxAttachmentMB * 1048576,
+      allowUrls: messaging.allowAttachmentUrls,
+      fetchImpl,
+    });
+    this.messaging = new MessagingService(this, messaging);
   }
 }
 
@@ -204,7 +204,7 @@ export class RuntimeRegistry {
   private evictIdle() {
     const now = Date.now();
     const idle = (e: { rt: TenantRuntime; lastUsed: number }) =>
-      e.rt.leadLocks.activeKeys === 0 && e.rt.templateLocks.activeKeys === 0 && !(e.rt.messaging?.stats().busy);
+      e.rt.leadLocks.activeKeys === 0 && e.rt.templateLocks.activeKeys === 0 && !e.rt.messaging.stats().busy;
     for (const [k, e] of this.dynamic) {
       if (now - e.lastUsed > DYNAMIC_IDLE_MS && idle(e)) this.dynamic.delete(k);
     }
@@ -221,7 +221,7 @@ export class RuntimeRegistry {
       tenants: [...this.runtimes.values(), ...[...this.dynamic.values()].map((e) => e.rt)].map((r) => ({
         id: r.tenant.id,
         leadsLocked: r.leadLocks.activeKeys,
-        messaging: r.messaging?.stats(),
+        messaging: r.messaging.stats(),
       })),
     };
   }

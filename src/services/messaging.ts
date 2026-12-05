@@ -55,7 +55,33 @@ interface Slot {
   botId: number;
   kind: SlotKind;
   busy: boolean;
+  /** true = read from Kommo (linked from chat with link_message_bot), not from the configuration. */
+  linked?: boolean;
 }
+
+/**
+ * Templates created by the MCP carry a mark at the end of their name, and the linked salesbot lives in it:
+ *   "Main message [MCP]"            created, no salesbot linked yet
+ *   "Main message [MCP bot 62358]"  linked: send_message uses this template with salesbot 62358
+ * So the link is stored in Kommo itself: every server and every client using the same token sees it, and it
+ * survives restarts, with nothing stored on the server.
+ */
+const MARK_RE = /\s*\[MCP(?:\s+bot\s+(\d+))?\]\s*$/i;
+const NAME_MAX = 60;
+
+export function parseTemplateMark(name: string): { managed: boolean; base: string; botId?: number } {
+  const m = MARK_RE.exec(name ?? "");
+  if (!m) return { managed: false, base: name };
+  return { managed: true, base: name.slice(0, m.index).trim(), ...(m[1] ? { botId: Number(m[1]) } : {}) };
+}
+
+export function markedTemplateName(base: string, botId?: number): string {
+  const mark = botId ? `[MCP bot ${botId}]` : "[MCP]";
+  return `${[...base.trim()].slice(0, NAME_MAX).join("")} ${mark}`;
+}
+
+const DISCOVERY_TTL_MS = 60_000;
+const PLACEHOLDER = "Template managed by the MCP (do not edit by hand)";
 
 /**
  * Sends messages through a CHAT TEMPLATE + SALESBOT with a work queue.
@@ -82,6 +108,9 @@ export class MessagingService {
   private failed = 0;
   /** Event IDs already used as confirmation (one event never confirms two messages). */
   private usedEvents = new Set<string>();
+  /** When the linked templates were last read from Kommo (0 = never). */
+  private discoveredAt = 0;
+  private discovering?: Promise<void>;
 
   constructor(
     private readonly rt: TenantRuntime,
@@ -111,6 +140,15 @@ export class MessagingService {
     }
     const buttons = msg.buttons ?? [];
     const kind: MsgKind = buttons.length ? "buttons" : "text";
+    if (!this.slots.length) {
+      throw new ToolError(
+        "POLICY",
+        "No message template is linked to a salesbot yet, so messages cannot be sent. Setup (once per account): " +
+          "1) create_message_template creates the template with this connection's token (Kommo only lets an integration edit templates it created); " +
+          "2) in Kommo, a person creates a salesbot whose only step is 'Send message' with that template; " +
+          "3) link_message_bot with the template and the salesbot's name or ID. Then send_message works.",
+      );
+    }
     if (!this.slots.some((s) => serves(s, kind))) {
       throw new ToolError(
         "POLICY",
@@ -145,9 +183,6 @@ export class MessagingService {
       if (b.url) throw new ToolError("VALIDATION", `The inline button "${t}" does not accept a url.`);
       return { type: "inline" as const, text: t };
     });
-    if (msg.attachment !== undefined && !this.rt.attachments) {
-      throw new ToolError("POLICY", "Attachments are not enabled for this account.");
-    }
     return { text, buttons: clean, ...(msg.attachment !== undefined ? { attachment: msg.attachment } : {}) };
   }
 
@@ -169,6 +204,7 @@ export class MessagingService {
   ): Promise<SendResult[]> {
     if (messages.length === 0) throw new ToolError("VALIDATION", "There are no messages to send.");
     if (messages.length > 5) throw new ToolError("VALIDATION", "At most 5 messages per call.");
+    await this.refreshLinked(this.slots.length === 0);
     const valid = messages.map((m) => this.validate(m));
     // Classify every attachment (URL / base64 / binary) without touching the network: bad input fails first.
     valid.forEach((m, i) => {
@@ -229,7 +265,7 @@ export class MessagingService {
         };
         let loaded;
         try {
-          loaded = await this.rt.attachments!.load(m.attachment, opts.files);
+          loaded = await this.rt.attachments.load(m.attachment, opts.files);
         } catch (e) {
           if (e instanceof ToolError) throw new ToolError(e.code, `Message ${i + 1}: ${e.message}`);
           throw e;
@@ -257,7 +293,7 @@ export class MessagingService {
         }
         const up = opts.dryRun
           ? { id: "(dry_run)", name: loaded.fileName, mime: loaded.mime, size, reused: false }
-          : await this.rt.attachments!.upload(loaded);
+          : await this.rt.attachments.upload(loaded);
         prepared.push({
           template: { id: up.id, name: up.name, type },
           info: { source: loaded.source, name: up.name, type, mime: up.mime, size: up.size, reused: up.reused, ...(channelLink ? { channel_link: true } : {}) },
@@ -318,6 +354,148 @@ export class MessagingService {
     });
   }
 
+  // ───────────── Templates created and linked from chat ─────────────
+
+  /** Templates of the account that carry the MCP mark. */
+  private async managedTemplates(): Promise<KChatTemplate[]> {
+    const all = await this.rt.kommo.getAll<KChatTemplate>("/api/v4/chats/templates", "chat_templates", { limit: 50 }, 10);
+    return all.filter((t) => parseTemplateMark(t.name).managed);
+  }
+
+  /**
+   * Reads from Kommo the templates linked to a salesbot and merges them with the configured slots.
+   * Cached for a minute; `force` reads again. A failure keeps the current slots (it never blocks a send).
+   */
+  async refreshLinked(force = false): Promise<void> {
+    if (!force && this.discoveredAt && Date.now() - this.discoveredAt < DISCOVERY_TTL_MS) return;
+    if (this.discovering) return this.discovering;
+    this.discovering = (async () => {
+      try {
+        const linked = new Map<number, number>();
+        for (const t of await this.managedTemplates()) {
+          const botId = parseTemplateMark(t.name).botId;
+          if (botId) linked.set(t.id, botId);
+        }
+        const configured = new Set(this.cfg.slots.map((s) => s.templateId));
+        // Drop (or update) linked slots that changed in Kommo; a busy one is updated when it is released
+        this.slots = this.slots.filter((s) => !s.linked || s.busy || linked.has(s.templateId));
+        for (const s of this.slots) {
+          const botId = linked.get(s.templateId);
+          if (s.linked && !s.busy && botId) s.botId = botId;
+        }
+        for (const [templateId, botId] of linked) {
+          if (configured.has(templateId) || this.slots.some((s) => s.templateId === templateId)) continue;
+          this.slots.push({ templateId, botId, kind: "any", busy: false, linked: true });
+        }
+        this.discoveredAt = Date.now();
+      } catch (e) {
+        log.warn("could not read the account's message templates", { tenant: this.rt.tenant.id, error: String(e) });
+      } finally {
+        this.discovering = undefined;
+      }
+    })();
+    return this.discovering;
+  }
+
+  /** Creates a chat template with THIS token, so the MCP can edit it on every send. */
+  async createTemplate(args: { name?: string; content?: string }, opts: { actor: string; dryRun?: boolean }) {
+    const base = (args.name ?? "").trim() || "MCP Message";
+    if (parseTemplateMark(base).managed) throw new ToolError("VALIDATION", "Give the name without the [MCP] mark: the server adds it.");
+    const name = markedTemplateName(base);
+    const content = args.content?.trim() || PLACEHOLDER;
+    const nextSteps = [
+      `In Kommo, create a salesbot whose only step is "Send message" with the template "${name}". Do not edit the template by hand: the MCP rewrites it on every send.`,
+      "Share the salesbot's name or ID, and call link_message_bot with this template_id and that salesbot.",
+    ];
+    if (opts.dryRun) return { status: "dry_run" as const, name, content, next_steps: nextSteps };
+    const res = await this.rt.kommo.post<{ _embedded?: { chat_templates?: Array<{ id: number; name: string }> } }>(
+      "/api/v4/chats/templates",
+      [{ name, content, is_editable: true, type: "amocrm" }],
+    );
+    const created = res?._embedded?.chat_templates?.[0];
+    if (!created?.id) throw new ToolError("KOMMO_ERROR", "Kommo did not return the new template's ID.");
+    await this.rt.audit.write({
+      tenant: this.rt.tenant.id, actor: opts.actor, action: "create_message_template", entity: "template", entityId: created.id,
+      after: { name, content }, result: "ok",
+    });
+    return { status: "created" as const, template_id: created.id, name: created.name ?? name, linked: false, next_steps: nextSteps };
+  }
+
+  /**
+   * Links a template created by the MCP to the salesbot that sends it. The link is written in the template's name
+   * (see MARK_RE), which also proves the template is editable with this token.
+   */
+  async linkBot(args: { template: string | number; bot: string | number }, opts: { actor: string; dryRun?: boolean }) {
+    const managed = await this.managedTemplates();
+    const tpl = this.findTemplate(managed, args.template);
+    const bot = await this.rt.schema.bot(args.bot);
+    if (bot.settings?.active === false) throw new ToolError("POLICY", `Salesbot "${bot.name}" is disabled: enable it in Kommo first.`);
+    const mark = parseTemplateMark(tpl.name);
+    // One salesbot sends one template: another template linked to the same bot is unlinked
+    const others = managed.filter((t) => t.id !== tpl.id && parseTemplateMark(t.name).botId === bot.id);
+    const result = {
+      template_id: tpl.id,
+      name: markedTemplateName(mark.base, bot.id),
+      bot: { id: bot.id, name: bot.name },
+      ...(mark.botId && mark.botId !== bot.id ? { replaced_bot_id: mark.botId } : {}),
+      ...(others.length ? { unlinked_templates: others.map((t) => t.id) } : {}),
+      note: `Check in Kommo that salesbot "${bot.name}" only sends the template "${markedTemplateName(mark.base, bot.id)}". From now on send_message uses this pair.`,
+    };
+    if (mark.botId === bot.id && !others.length) {
+      await this.refreshLinked(true);
+      return { status: "unchanged" as const, ...result };
+    }
+    if (opts.dryRun) return { status: "dry_run" as const, ...result };
+
+    const rename = (id: number, name: string) =>
+      this.rt.templateLocks.run(`template:${id}`, async () => {
+        try {
+          await this.rt.kommo.patch("/api/v4/chats/templates", [{ id, name }]);
+        } catch (e) {
+          if (e instanceof ToolError && /Template with id \d+ not found/i.test(e.message)) throw notEditable(id);
+          throw e;
+        }
+      });
+    await rename(tpl.id, result.name);
+    for (const t of others) await rename(t.id, markedTemplateName(parseTemplateMark(t.name).base));
+    await this.refreshLinked(true);
+    await this.rt.audit.write({
+      tenant: this.rt.tenant.id, actor: opts.actor, action: "link_message_bot", entity: "template", entityId: tpl.id,
+      before: { name: tpl.name }, after: { name: result.name, bot_id: bot.id, unlinked: others.map((t) => t.id) }, result: "ok",
+    });
+    return { status: "linked" as const, ...result };
+  }
+
+  /** Templates the MCP manages (with their salesbot) and the configured slots. */
+  async listTemplates() {
+    const managed = await this.managedTemplates();
+    await this.refreshLinked(true);
+    return {
+      can_send: this.slots.length > 0,
+      templates: managed.map((t) => {
+        const m = parseTemplateMark(t.name);
+        return { template_id: t.id, name: t.name, bot_id: m.botId ?? null, linked: !!m.botId };
+      }),
+      configured_slots: this.cfg.slots.map((s) => ({ template_id: s.templateId, bot_id: s.botId, kind: s.kind })),
+    };
+  }
+
+  private findTemplate(managed: KChatTemplate[], ref: string | number): KChatTemplate {
+    const byId = typeof ref === "number" || /^\d+$/.test(String(ref).trim()) ? Number(ref) : undefined;
+    const norm = (x: string) => x.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
+    const hits = byId !== undefined
+      ? managed.filter((t) => t.id === byId)
+      : managed.filter((t) => norm(t.name) === norm(String(ref)) || norm(parseTemplateMark(t.name).base) === norm(String(ref)));
+    if (hits.length === 1) return hits[0]!;
+    if (hits.length > 1) throw new ToolError("AMBIGUOUS", `Several MCP templates match "${String(ref)}": ${hits.map((t) => `${t.id} (${t.name})`).join(", ")}. Use the ID.`);
+    const list = managed.length ? managed.map((t) => `${t.id} (${t.name})`).join(", ") : "none yet";
+    throw new ToolError(
+      "NOT_FOUND",
+      `"${String(ref)}" is not a template created by the MCP. Templates created by the MCP: ${list}. ` +
+        "Templates made by hand in Kommo or by another integration cannot be used (Kommo does not let this token edit them): create one with create_message_template.",
+    );
+  }
+
   // ───────────── Slot queue (FIFO) ─────────────
 
   private acquireSlot(kind: MsgKind): Promise<Slot> {
@@ -366,7 +544,7 @@ export class MessagingService {
       if (e instanceof ToolError && /Template with id \d+ not found/i.test(e.message)) {
         throw new ToolError(
           "POLICY",
-          `Template ${slot.templateId} cannot be edited with this account's token: Kommo only lets an integration edit the templates it created. Create it with "npm run setup:templates" and make salesbot ${slot.botId} send that template.`,
+          `Template ${slot.templateId} cannot be edited with this account's token: Kommo only lets an integration edit the templates it created. Create one with create_message_template, make salesbot ${slot.botId} send it and link them with link_message_bot.`,
         );
       }
       throw e;
@@ -487,4 +665,11 @@ export class MessagingService {
     }
     return true;
   }
+}
+
+function notEditable(id: number): ToolError {
+  return new ToolError(
+    "POLICY",
+    `Template ${id} cannot be edited with this connection's token: Kommo only lets an integration edit the templates it created. Create a new one with create_message_template.`,
+  );
 }

@@ -8,7 +8,12 @@ export function createFakeKommo() {
   const templates = new Map<number, KChatTemplate>([
     [501, { id: 501, name: "IA 1", content: "", buttons: [] }],
     [502, { id: 502, name: "IA 2", content: "", buttons: [] }],
+    // Made by hand in Kommo: this token cannot edit it
+    [600, { id: 600, name: "Hecha a mano", content: "Hola", buttons: [] }],
   ]);
+  /** Templates the token cannot edit (Kommo answers "not found" to a PATCH). */
+  const foreign = new Set<number>([600]);
+  let templateSeq = 700;
   const delivered: Array<{ leadId: number; text: string; templateId: number; attachment?: string | null }> = [];
   /** Template each bot sends. */
   const botTemplate = new Map<number, number>([
@@ -181,15 +186,27 @@ export function createFakeKommo() {
       }
     }
 
+    if (method === "POST" && path === "/api/v4/chats/templates") {
+      const created = (body as Array<{ name: string; content: string }>).map((t) => {
+        const tpl: KChatTemplate = { id: ++templateSeq, name: t.name, content: t.content, buttons: [], is_editable: true, type: "amocrm" };
+        templates.set(tpl.id, tpl);
+        return { id: tpl.id, name: tpl.name };
+      });
+      return json(200, { _embedded: { chat_templates: created } });
+    }
+    if (method === "GET" && path === "/api/v4/chats/templates") {
+      return json(200, { _embedded: { chat_templates: [...templates.values()] } });
+    }
     if (method === "PATCH" && path === "/api/v4/chats/templates") {
       for (const t of body) {
-        const tpl = templates.get(t.id);
+        const tpl = foreign.has(t.id) ? undefined : templates.get(t.id);
         if (!tpl) return json(400, { errors: [{ code: "EntityNotFound", path: "id", detail: `Template with id ${t.id} not found` }], title: "Bad Request", status: 400, detail: "Invalid request items" });
         // Real Kommo behavior: [] is rejected; omitting/null keeps the previous buttons
         if (Array.isArray(t.buttons) && t.buttons.length === 0) {
           return json(400, { "validation-errors": [{ request_id: "0", errors: [{ code: "TooFew", path: "buttons", detail: "This collection should contain 1 element or more." }] }] });
         }
-        tpl.content = t.content;
+        if (typeof t.content === "string") tpl.content = t.content;
+        if (typeof t.name === "string") tpl.name = t.name;
         if (Array.isArray(t.buttons)) tpl.buttons = t.buttons; // [null] = no valid buttons (real behavior)
         if ("attachment" in t) tpl.attachment = t.attachment; // omit = keep; null = remove (real behavior)
       }
@@ -264,5 +281,5 @@ export function createFakeKommo() {
     return json(404, { title: "Not found" });
   };
 
-  return { fetchImpl, calls, leads, contacts, templates, delivered, pipelines, talks, talkMessages, flags, drive };
+  return { fetchImpl, calls, leads, contacts, templates, botTemplate, foreign, delivered, pipelines, talks, talkMessages, flags, drive };
 }

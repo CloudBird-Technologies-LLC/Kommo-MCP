@@ -1,4 +1,5 @@
 // Creates the chat templates the MCP will use in an account (with THAT account's token).
+// The agent can do the same from chat with the create_message_template + link_message_bot tools.
 // Kommo only lets the API edit templates created with the same token, so they must be created this way.
 // By default it creates ONE template (kind "any"): the MCP adds or removes buttons on every send.
 // Create more only if you want to serve several leads in parallel (one salesbot per template).
@@ -6,6 +7,7 @@
 //    or: npm run setup:templates -- <stored account id> [count=1]
 import { loadConfig } from "../src/config.js";
 import { setLogLevel } from "../src/logger.js";
+import { markedTemplateName } from "../src/services/messaging.js";
 import { RuntimeRegistry } from "../src/services/runtime.js";
 import { scriptAccount } from "./account.js";
 
@@ -24,7 +26,7 @@ const kommo = new RuntimeRegistry(loadConfig()).forTenant(tenant).kommo;
 const res = await kommo.post<{ _embedded: { chat_templates: Array<{ id: number; name: string }> } }>(
   "/api/v4/chats/templates",
   Array.from({ length: n }, (_, i) => ({
-    name: `MCP Message ${i + 1}`,
+    name: markedTemplateName(`MCP Message ${i + 1}`),
     content: "Template managed by the MCP (do not edit by hand)",
     is_editable: true,
     type: "amocrm",

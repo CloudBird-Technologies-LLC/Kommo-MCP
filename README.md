@@ -227,11 +227,15 @@ More examples and recommended prompts in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.
 
 ### 5. (Optional) Enable messaging
 
-To let the agent send messages with emojis, buttons and files:
+To let the agent send messages with emojis, buttons and files, set up a template + salesbot pair once per account. **It can all be done from the chat with the agent**, with nothing to configure on the server:
 
-1. Create the MCP template in the account: `$env:KOMMO_SUBDOMAIN="yourcompany"; $env:KOMMO_TOKEN="…"; npm run setup:templates`.
-2. In Kommo, create a salesbot whose only step is *Send message → that template*. Note its ID (`data-id` in the bot list).
-3. Add `&template_id=…&bot_id=…` to the agent's URL (or the `X-Kommo-Template-Id` / `X-Kommo-Bot-Id` headers). The `send_message` tool appears only when they are set.
+1. Ask the agent to create the template. It calls `create_message_template`, which creates it **with the connection's own token**, named for example `General message [MCP]`.
+2. In Kommo, create a salesbot whose only step is *Send message → that template*, and give the agent the salesbot's name or ID.
+3. The agent calls `link_message_bot` with the template and the salesbot. From then on `send_message` works.
+
+`list_message_templates` shows the templates the MCP created, which salesbot each one is linked to, and whether sending is ready (`can_send`). For how it works, see [Templates created from chat](#templates-created-from-chat).
+
+The previous methods still work and can be combined with the chat setup: `npm run setup:templates` plus `&template_id=…&bot_id=…` in the agent's URL (or the `X-Kommo-Template-Id` / `X-Kommo-Bot-Id` headers), or `messaging.slots` in a stored account.
 
 Details in [Sending messages](#sending-messages-template--salesbot). A step-by-step version (with the API call that creates the template, how to find the salesbot ID and how to send from n8n or REST) is in [docs/USAGE.md](docs/USAGE.md#6-enable-messaging-template--salesbot).
 
@@ -330,7 +334,7 @@ A full example is in [tenants.example.json](tenants.example.json). It holds key 
       "rps": 5,                          // optional, max 7
       "salesbotApi": "v4",               // "v4" or "v2" (legacy)
       "apiKeys": [ { "label": "n8n-agent", "sha256": "…", "toolsets": ["read","write","messaging","bots"] } ],
-      "messaging": {                     // optional; without it there is no send_message
+      "messaging": {                     // optional; slots can also be linked from chat (link_message_bot)
         "slots": [ { "templateId": 11111, "botId": 22222, "kind": "any" } ],
         "maxAttachmentMB": 100,
         "confirm": { "mode": "auto", "minHoldMs": 2500, "timeoutMs": 30000, "pollIntervalMs": 2500 }
@@ -436,7 +440,7 @@ Which groups of tools a connection sees (`toolsets` setting, or the key's `tools
 |---|---|
 | `read` | `get_lead_context`, `get_account_schema`, `get_incoming_message_context`, `search_leads`, `find_contact`, `sales_report`, `pipeline_summary` |
 | `write` | `update_lead`, `move_lead`, `update_lead_fields`, `update_contact_fields`, `update_lead_tags`, `assign_responsible`, `add_lead_note`, `create_task` |
-| `messaging` | `send_message` (only when a template and bot are configured) |
+| `messaging` | `send_message`, `create_message_template`, `link_message_bot`, `list_message_templates`. `send_message` explains the setup steps if no template is linked yet |
 | `bots` | `run_salesbot`, `stop_salesbot` |
 
 ### Sessions bound to a lead
@@ -550,6 +554,9 @@ Write tools also accept:
 |---|---|---|---|
 | `run_salesbot` | bots | `bot` | `allowedBots` only |
 | `stop_salesbot` | bots | `bot` | `allowedBots` only |
+| `create_message_template` | messaging | `name?`, `content?`, `dry_run?` | Creates the template with this connection's token, named `<name> [MCP]`. Not available in lead-bound sessions |
+| `link_message_bot` | messaging | `template` (name or ID), `bot` (name or ID), `dry_run?` | Links the template to the salesbot that sends it. The link is saved in the template's name (`[MCP bot <id>]`). Not available in lead-bound sessions |
+| `list_message_templates` | messaging | — | Templates created by the MCP, their salesbot and `can_send` |
 | `send_message` | messaging | `messages: [{ text, buttons?, attachment? }]` (1-5) | In order, via template + salesbot, queued. Button: `{ type: "inline" \| "url", text, url? }`. Attachment: a URL, base64 or binary (see [Attachments](#attachments-url-base64-or-binary)) |
 | `list_accounts` | — | — | Multi-account partner keys only |
 
@@ -650,10 +657,30 @@ Result per message: `sent` (confirmed) or `unconfirmed` (Kommo accepted the bot 
 
 Facts verified against the real Kommo API:
 - **Token scopes:** with `list_external_messages` the MCP confirms each send by reading the conversation, the most reliable method. Without it, `/api/v4/talks/{id}/messages` answers `403 Invalid scope` and events are used.
-- Only templates **created with the same token** can be edited through the API. Use `npm run setup:templates`. Templates created by hand return "Template not found".
+- Only templates **created with the same token** can be edited through the API. Use `create_message_template` (or `npm run setup:templates`). Templates created by hand return "Template not found".
 - `buttons: []` is an error, and omitting `buttons` keeps the old ones. To remove them, send `[null]`.
 - Omitting `attachment` **keeps the previous file**; to remove it, send `attachment: null`. The MCP always sends the field.
 - The bot launch answers 202 **even if nothing is sent afterwards**: no channel connected, WhatsApp 24 h window closed, bot error…
+
+### Templates created from chat
+
+Kommo only lets an integration edit the chat templates **it created with its own token**. A template made by hand in Kommo, or by another integration, cannot be used. So the MCP creates it, and the agent can do this without a terminal or any server setting:
+
+| Step | Who | What happens |
+|---|---|---|
+| 1. `create_message_template` | Agent | `POST /api/v4/chats/templates` with the connection's token. The template is named `<name> [MCP]` |
+| 2. Create the salesbot | Person, in Kommo | A salesbot whose only step is *Send message → that template*. The person gives its name or ID to the agent |
+| 3. `link_message_bot` | Agent | Checks that the salesbot exists and is enabled, then renames the template to `<name> [MCP bot <id>]` |
+| 4. `send_message` | Agent | Writes each message into that template and launches that salesbot (cycle above) |
+
+**Where the link is kept:** in Kommo itself, in the template's name. The server stores nothing. The link survives restarts and redeploys, and every client that uses the same token sees it (n8n, Claude, REST). `send_message` reads the linked templates from Kommo (cached for one minute) and adds them to any slots configured with `template_id`/`bot_id` or `messaging.slots`.
+
+Rules:
+- The rename in step 3 is also the check: if the template cannot be edited with this token, the answer is `POLICY` and nothing is linked.
+- One salesbot sends one template. Linking a salesbot that is already linked to another template moves the link and returns `unlinked_templates`.
+- **Do not edit the template by hand** or remove the `[MCP…]` mark: the MCP rewrites the content on every send, and the mark is what links it.
+- `create_message_template` and `link_message_bot` are hidden in sessions bound to a lead (`lead_id`), so a customer in the chat cannot change which salesbot sends messages. Do the setup from an unbound connection, such as an admin chat, Claude or REST.
+- Linked templates use `kind: "any"`: the same template carries text-only messages and messages with buttons.
 
 ---
 
@@ -951,7 +978,9 @@ docker-compose.yml        Compose for Coolify, Dokploy or a plain server
 | `401 Invalid or missing server access key` | The server has access keys: send yours as `x-api-key`, and check it was not revoked at `/admin` |
 | `401 Invalid or missing credentials` | No subdomain + token were sent (or a stored-account key is wrong) |
 | `400 Invalid connection settings` | A setting is malformed: subdomain, time zone, `template_id`/`bot_id` (same count), `policy`/`messaging` JSON |
-| `send_message` does not appear | No `template_id` + `bot_id` in the connection, or `toolsets` excludes `messaging` |
+| `send_message` does not appear | `toolsets` excludes `messaging` |
+| `No message template is linked to a salesbot yet` | Run the setup from chat: `create_message_template` → salesbot in Kommo → `link_message_bot` |
+| `create_message_template` / `link_message_bot` do not appear | The session is bound to a lead (`lead_id`). Do the setup from a connection without `lead_id` |
 | claude.ai says it cannot connect / no login page appears | `PUBLIC_URL` is not set, or it does not match the HTTPS address clients use |
 | `401 Invalid or expired access token` | The OAuth token expired, `OAUTH_SECRET` changed (or is unset and the server restarted), or the access key was revoked (or the first access key was created). Connect again |
 | `403 Origin not allowed` | The request comes from a browser (e.g. MCP Inspector at `http://localhost:6274`). Add that origin to `ALLOWED_ORIGINS` |
@@ -962,7 +991,7 @@ docker-compose.yml        Compose for Coolify, Dokploy or a plain server
 | `NOT_FOUND` with suggestions | The prompt uses a name that does not exist in the account. Fix the prompt or the account |
 | `POLICY` | The field, bot, pipeline or agent is missing from the account policy |
 | A change in Kommo is not reflected | Schema cache: wait `SCHEMA_CACHE_TTL_MS` or call `get_account_schema { refresh: true }` |
-| `Template with id X not found` | The template was not created with this integration's token. Use `npm run setup:templates` |
+| `Template with id X not found` | The template was not created with this integration's token. Create one with `create_message_template` (or `npm run setup:templates`) |
 | `send_message` answers `unconfirmed` | The channel is not connected, the WhatsApp 24 h window is closed or the bot failed. Check the lead's history in Kommo |
 | The customer got a `kommo.cc` link instead of the file | The file exceeds the channel limit (WhatsApp video: 16 MB). The result says `channel_link: true`. Compress it, or set `oversizeMedia: "error"` |
 | Files or links arrive as `kommo.cc/k/…` links even when they are small | Kommo's **link tracking** is on for the channel: it rewrites links and media into tracked short links. Turn it off in the Kommo channel settings |

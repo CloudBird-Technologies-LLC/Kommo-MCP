@@ -11,10 +11,12 @@ const ApiKeySchema = z.object({
   toolsets: z.array(z.enum(TOOLSETS)).min(1).default(["read"]),
 });
 
-const MessagingSchema = z.object({
+export const MessagingSchema = z.object({
   /**
    * Template + salesbot pairs. Each salesbot must be set up in Kommo to send ITS template.
    * With several pairs, messages to different leads are sent in parallel.
+   * Optional: pairs created from chat (create_message_template + link_message_bot) are read from Kommo
+   * itself and added to these.
    */
   slots: z
     .array(
@@ -29,7 +31,7 @@ const MessagingSchema = z.object({
         kind: z.enum(["any", "text", "buttons"]).default("any"),
       }),
     )
-    .min(1),
+    .default([]),
   maxLength: z.number().int().positive().default(4096),
   maxButtons: z.number().int().min(0).default(3),
   maxButtonTextLength: z.number().int().positive().default(20),

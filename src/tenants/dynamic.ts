@@ -126,6 +126,7 @@ export function parseConnection(subdomainRaw: string, token: string, get: ParamG
     throw new ConnectionError(400, `Invalid connection settings (${issue?.path.join(".") || "?"}): ${issue?.message ?? parsed.error.message}`);
   }
   const tenant: TenantConfig = parsed.data;
-  if (!tenant.messaging) toolsets.delete("messaging");
+  // Without template_id/bot_id the messaging tools stay: the agent can create the template and link the
+  // salesbot from chat (create_message_template + link_message_bot), and send_message reads that pair from Kommo.
   return { account: { tenant, timezoneKnown: tz !== undefined }, toolsets, actor: `${agent}@${subdomain}` };
 }

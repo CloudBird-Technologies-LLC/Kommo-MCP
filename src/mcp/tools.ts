@@ -394,12 +394,58 @@ export const TOOLS = [
   }),
 
   defineTool({
+    name: "create_message_template",
+    title: "Create message template",
+    toolset: "messaging",
+    scope: "account",
+    description:
+      "Step 1 of the one-time setup that send_message needs. Creates in Kommo the chat template the MCP will write each message into, using THIS connection's token (Kommo only lets an integration edit the templates it created, so a template made by hand or by another integration does not work). " +
+      "The name gets the mark [MCP]. After this, a person must create in Kommo a salesbot whose only step is 'Send message' with this template, and share the salesbot's name or ID; then call link_message_bot. Do not create a new template if list_message_templates already shows one.",
+    input: {
+      name: z.string().max(60).optional().describe("Template name, e.g. 'General message' (default: 'MCP Message'). The server appends [MCP]"),
+      content: z.string().max(4096).optional().describe("Initial text (it is replaced on every send)"),
+      dry_run: dryRun,
+    },
+    annotations: ANN_SEND,
+    handler: (ctx, a) => ctx.runtime.messaging.createTemplate(a, { actor: ctx.actor, dryRun: a.dry_run }),
+  }),
+
+  defineTool({
+    name: "link_message_bot",
+    title: "Link salesbot to message template",
+    toolset: "messaging",
+    scope: "account",
+    description:
+      "Step 2 of the setup: links a template created with create_message_template to the salesbot that sends it (the one the person created in Kommo). From then on send_message uses this pair. " +
+      "The link is saved in Kommo (in the template's name, '[MCP bot <id>]'), so it survives restarts and every client with the same token sees it. Linking a salesbot already linked to another template moves the link.",
+    input: {
+      template: ref("Template created by the MCP"),
+      bot: ref("Salesbot that sends that template"),
+      dry_run: dryRun,
+    },
+    annotations: ANN_WRITE,
+    handler: (ctx, a) => ctx.runtime.messaging.linkBot(a, { actor: ctx.actor, dryRun: a.dry_run }),
+  }),
+
+  defineTool({
+    name: "list_message_templates",
+    title: "List message templates",
+    toolset: "messaging",
+    scope: "meta",
+    description:
+      "Shows the templates created by the MCP, which salesbot each one is linked to, and whether send_message can already send (can_send). Use it before create_message_template to reuse an existing template.",
+    input: {},
+    annotations: ANN_READ,
+    handler: (ctx) => ctx.runtime.messaging.listTemplates(),
+  }),
+
+  defineTool({
     name: "send_message",
     title: "Send message to lead",
     toolset: "messaging",
     scope: "lead",
     description:
-      "Sends one or more messages (max 5, in order) to the lead's chat through a template + salesbot. Supports emojis, line breaks and buttons. Sends go through a queue: messages never mix between leads. Returns 'sent' if Kommo confirmed the send or 'unconfirmed' if it could not be confirmed in time (24 h window closed or bot failure). With 'unconfirmed' do NOT resend (it could duplicate); leave a note or alert the team. " +
+      "Sends one or more messages (max 5, in order) to the lead's chat through a template + salesbot (set up once with create_message_template + link_message_bot). Supports emojis, line breaks and buttons. Sends go through a queue: messages never mix between leads. Returns 'sent' if Kommo confirmed the send or 'unconfirmed' if it could not be confirmed in time (24 h window closed or bot failure). With 'unconfirmed' do NOT resend (it could duplicate); leave a note or alert the team. " +
       "Each message can carry a file (attachment: a URL, base64 or binary; image, video, audio, PDF…) with the text as its caption. The server detects the source: a URL that is a web page is not downloaded and goes as a link in the text (attachment.link). A file above the channel's media limit is flagged with channel_link: true (the customer gets a kommo.cc link instead of the file). " +
       "If the channel shows no buttons (e.g. WhatsApp Lite), they are sent as a numbered list in the text (buttons_as_text: true): expect the customer to reply with the number or the option text.",
     input: {
@@ -410,9 +456,7 @@ export const TOOLS = [
     },
     annotations: ANN_SEND,
     handler: async (ctx, a) => {
-      const m = ctx.runtime.messaging;
-      if (!m) throw new ToolError("POLICY", "Messaging is not configured for this account (messaging.slots).");
-      const results = await m.send(a.lead_id, a.messages, {
+      const results = await ctx.runtime.messaging.send(a.lead_id, a.messages, {
         actor: ctx.actor,
         files: ctx.files,
         dryRun: a.dry_run,
